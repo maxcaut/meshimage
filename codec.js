@@ -5,7 +5,14 @@ function crc(bytes){let c=0xffffffff;for(const b of bytes){c^=b;for(let k=0;k<8;
 function pack(rgba,w,h,bits){if(![1,2,8].includes(bits)||w<1||h<1||w>96||h>96||rgba.length!==w*h*4)throw Error('Dimensioni non valide.');const out=new Uint8Array(4+Math.ceil(w*h*bits/8));out.set([1,w,h,bits]);for(let i=0;i<w*h;i++){const p=i*4,a=rgba[p+3]/255,r=Math.round(rgba[p]*a+255*(1-a)),g=Math.round(rgba[p+1]*a+255*(1-a)),b=Math.round(rgba[p+2]*a+255*(1-a));let v;if(bits===8)v=((r>>5)<<5)|((g>>5)<<2)|(b>>6);else v=Math.round((.299*r+.587*g+.114*b)/255*((1<<bits)-1));const bit=i*bits;out[4+(bit>>3)]|=v<<(8-bits-(bit%8));}return out;}
 function unpack(bytes){const [v,w,h,bits]=bytes;if(v!==1||![1,2,8].includes(bits)||!w||!h||w>96||h>96||bytes.length!==4+Math.ceil(w*h*bits/8))throw Error('Formato immagine non valido.');const rgba=new Uint8ClampedArray(w*h*4);for(let i=0;i<w*h;i++){const bit=i*bits,n=(bytes[4+(bit>>3)]>>(8-bits-bit%8))&((1<<bits)-1),p=i*4;if(bits===8){rgba[p]=Math.round((n>>5)*255/7);rgba[p+1]=Math.round(((n>>2)&7)*255/7);rgba[p+2]=(n&3)*85;}else rgba[p]=rgba[p+1]=rgba[p+2]=Math.round(n*255/((1<<bits)-1));rgba[p+3]=255;}return {w,h,bits,rgba};}
 function messages(bytes){let binary='';for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));const id=crc(bytes),data=btoa(binary).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');const size=93,total=Math.ceil(data.length/size);if(total>9999)throw Error('Immagine troppo grande per questo formato.');return Array.from({length:total},(_,i)=>`MI1:${id}:${String(i+1).padStart(4,'0')}:${String(total).padStart(4,'0')}:${data.slice(i*size,(i+1)*size)}`);}
-function parse(line){const m=/^MI1:([a-f0-9]{8}):(\d{4}):(\d{4}):([A-Za-z0-9_-]{1,93})$/.exec(line);if(!m)throw Error('Parte non valida: incolla solo il testo MI1, senza nome del mittente o orario.');const index=+m[2],total=+m[3];if(!index||index>total||total>9999||(index<total&&m[4].length!==93))throw Error('Numerazione o lunghezza della parte non valida.');return {id:m[1],index,total,data:m[4]};}
+function parse(line){
+ // Chat exports can escape Base64url underscores/hyphens and append a line-break backslash.
+ // Normalize only this formatting: payload letter case must remain unchanged.
+ const clean=line.trim().replace(/\\([_-])/g,'$1').replace(/\\$/,'');
+ const m=/^[Mm][Ii]1:([a-fA-F0-9]{8}):(\d{4}):(\d{4}):([A-Za-z0-9_-]{1,93})$/.exec(clean);
+ if(!m)throw Error('Parte non valida: incolla una parte MI1 per riga, senza nome del mittente o orario.');
+ const index=+m[2],total=+m[3];if(!index||index>total||total>9999||(index<total&&m[4].length!==93))throw Error('Numerazione o lunghezza della parte non valida.');return {id:m[1].toLowerCase(),index,total,data:m[4]};
+}
 function assemble(parts){const data=parts.join('');if(data.length%4===1)throw Error('Testo danneggiato.');const raw=atob(data.replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from(raw,c=>c.charCodeAt(0));}
 // Contrast stretch (2nd–98th percentile) and serpentine Floyd–Steinberg dithering.
 function monochrome(rgba,w,h){
