@@ -80,9 +80,17 @@ const tick=()=>new Promise(r=>setTimeout(r,5));
  m=mock();await radio.connect();m.drop=true;const pending=radio.command([10],[10]),queued=radio.command([10],[10]);
  m.device.gatt.disconnect();await assert.rejects(pending,/scollegata/);await assert.rejects(queued,/scollegata/);
  m=mock();await radio.connect();m.drop=true;
- await assert.rejects(radio.command([10],[10],10),/non risponde/);assert.equal(radio.ready,false);assert.equal(m.device.gatt.connected,false);
+ await assert.rejects(radio.command([10],[10],10),e=>e.code==='COMMAND_TIMEOUT'&&e.written&&!e.replied&&/Scrittura Bluetooth completata/.test(e.message));assert.equal(radio.ready,false);assert.equal(m.device.gatt.connected,false);
  m=mock();await radio.connect();m.state.holdWrite=true;
- await assert.rejects(radio.command([10],[10],10),/non risponde/);assert.equal(radio.ready,false,'GATT write timeout must fire even after a response notification');
+ await assert.rejects(radio.command([10],[10],10),e=>e.code==='COMMAND_TIMEOUT'&&!e.written&&e.replied&&/risposta MeshCore è arrivata/.test(e.message));assert.equal(radio.ready,false,'GATT write timeout must fire even after a response notification');
+ m=mock();await radio.connect();m.drop=true;
+ // A bridge write that never settles and never delivers a notification.
+ radio.rx.writeValueWithResponse=()=>new Promise(()=>{});
+ await assert.rejects(radio.command([10],[10],10),e=>e.code==='COMMAND_TIMEOUT'&&!e.written&&!e.replied&&/abbinamento o PIN/.test(e.message));
+ // The first command gets the longer pairing budget; later commands keep their default.
+ m=mock();const originalCommand=radio.command;const budgets=[];
+ radio.command=function(bytes,expected,timeout,...rest){budgets.push([bytes[0],timeout]);return originalCommand.call(this,bytes,expected,timeout,...rest);};
+ await radio.connect();assert.deepEqual(budgets.slice(0,2),[[1,30000],[22,undefined]]);radio.command=originalCommand;radio.close();
  m=mock();m.state.contactFrames=[];await radio.connect();assert.deepEqual(radio.contacts,[]);radio.close();
  m=mock();m.state.contactFrames=[Uint8Array.of(3)];await assert.rejects(radio.connect(),/Contatto non valido/);assert.equal(radio.ready,false);
  radio.close();

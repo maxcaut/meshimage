@@ -6,7 +6,7 @@ const hex=b=>Array.from(b,n=>n.toString(16).padStart(2,'0')).join('');
 const uint32=(b,offset)=>new DataView(b.buffer,b.byteOffset,b.byteLength).getUint32(offset,true);
 const decode=b=>new TextDecoder().decode(b).replace(/\0.*$/s,'');
 class MeshCoreBLE {
- constructor(){this.tail=Promise.resolve();this.pending=null;this.device=null;this.ready=false;this.onmessage=()=>{};this.ondisconnect=()=>{};this.onnotice=()=>{};this.epoch=0;this.contacts=[];this.direct=null;this.ackGraceMs=2000;this.server=null;this.preparing=false;this.setupDrops=0;this.setupDelayMs=400;this.stateWaitMs=1500;this.onprogress=()=>{};this.phase='selezione dispositivo';}
+ constructor(){this.tail=Promise.resolve();this.pending=null;this.device=null;this.ready=false;this.onmessage=()=>{};this.ondisconnect=()=>{};this.onnotice=()=>{};this.epoch=0;this.contacts=[];this.direct=null;this.ackGraceMs=2000;this.server=null;this.preparing=false;this.setupDrops=0;this.setupDelayMs=400;this.stateWaitMs=1500;this.onprogress=()=>{};this.phase='selezione dispositivo';this.startupTimeoutMs=30000;}
  async connect(){
   if(!root.isSecureContext)throw Error('Bluetooth richiede HTTPS o localhost.');
   if(!navigator.bluetooth)throw Error('Web Bluetooth non disponibile. Su Android usa Chrome; su iPhone usa Safari con Beacio abilitato per questo sito.');
@@ -18,7 +18,9 @@ class MeshCoreBLE {
    await this.openTransport(device,epoch);
    this.progress('avvio protocollo MeshCore');
    const start=new Uint8Array(17);start[0]=1;start.set(new TextEncoder().encode('MeshImage'),8);
-   await this.command(start,[5]);await this.command([22,3],[13]);
+   await this.command(start,[5],this.startupTimeoutMs);
+   this.progress('lettura versione protocollo MeshCore');
+   await this.command([22,3],[13]);
    this.progress('lettura canali');
    const channels=[];
    for(let i=0;i<64;i++){
@@ -106,7 +108,11 @@ class MeshCoreBLE {
     if(replied)return;replied=true;response=value;responseError=error;
     if(written)settle(error,value);
    };
-   const expired=()=>{settle(Error('La radio non risponde. Ricollega il companion prima di riprovare.'));if(epoch===this.epoch)this.close();};
+   const expired=()=>{
+    const detail=!written?(replied?'La risposta MeshCore è arrivata, ma la scrittura Bluetooth non risulta completata.':'La scrittura Bluetooth non risulta completata. Verifica anche eventuali richieste di abbinamento o PIN su iPhone/Beacio.'):'Scrittura Bluetooth completata, ma nessuna risposta MeshCore attesa ricevuta. Verifica che il companion sia libero da altre connessioni e che Beacio sia attivo per questa pagina.';
+    const error=Object.assign(Error(`La radio non risponde. ${detail} Comando 0x${bytes[0].toString(16).padStart(2,'0')}. Ricollega il companion prima di riprovare.`),{code:'COMMAND_TIMEOUT',command:bytes[0],written,replied});
+    settle(error);if(epoch===this.epoch)this.close();
+   };
    timer=setTimeout(expired,timeout);
    this.pending={expected,finish,consume,touch:()=>{clearTimeout(timer);timer=setTimeout(expired,timeout);}};
    Promise.resolve().then(()=>{
