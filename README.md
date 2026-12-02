@@ -30,7 +30,7 @@ Il service worker precarica tutti gli asset e funziona senza CDN. Per distribuir
 
 ## Collegamento Bluetooth web
 
-Aprire via HTTPS o localhost con un browser che esponga Web Bluetooth (ad esempio Chrome su Android). La PWA già memorizzata funziona senza Internet anche con BLE; mantenere Bluetooth acceso. Safari su iPhone non supporta questo collegamento: rimane disponibile il trasferimento manuale. Un semplice indirizzo HTTP della LAN non abilita Web Bluetooth.
+Aprire via HTTPS o localhost con un browser che esponga Web Bluetooth (ad esempio Chrome su Android). La PWA già memorizzata funziona senza Internet anche con BLE; mantenere Bluetooth acceso. Su iPhone usare Safari con l’estensione [Beacio](https://beacio.com/setup) installata e abilitata per il sito HTTPS di MeshImage, quindi ricaricare la pagina. Beacio espone la stessa API standard `navigator.bluetooth`: il trasporto MeshCore non richiede SDK o script remoti aggiuntivi. La compatibilità effettiva con i companion deve essere verificata su iPhone. Per la prima prova usare una scheda Safari; verificare separatamente il comportamento della PWA dalla schermata Home e la sospensione in background. Un semplice indirizzo HTTP della LAN non abilita Web Bluetooth.
 
 1. Usare firmware MeshCore **companion BLE** e scollegare eventuali altre app dal dispositivo. Il solo modello della scheda non garantisce il firmware corretto.
 2. Premere **Collega radio**, scegliere il dispositivo e completare eventuali richieste di associazione del sistema. Attendere la lettura di canali e contatti.

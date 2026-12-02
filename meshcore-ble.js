@@ -9,7 +9,7 @@ class MeshCoreBLE {
  constructor(){this.tail=Promise.resolve();this.pending=null;this.device=null;this.ready=false;this.onmessage=()=>{};this.ondisconnect=()=>{};this.onnotice=()=>{};this.epoch=0;this.contacts=[];this.direct=null;this.ackGraceMs=2000;}
  async connect(){
   if(!root.isSecureContext)throw Error('Bluetooth richiede HTTPS o localhost.');
-  if(!navigator.bluetooth)throw Error('Web Bluetooth non disponibile. Su Android usa Chrome; Safari su iPhone non è supportato.');
+  if(!navigator.bluetooth)throw Error('Web Bluetooth non disponibile. Su Android usa Chrome; su iPhone usa Safari con Beacio abilitato per questo sito.');
   const epoch=++this.epoch;
   const device=await navigator.bluetooth.requestDevice({filters:[{services:[SERVICE]}]});
   this.device=device;

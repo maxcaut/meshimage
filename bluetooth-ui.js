@@ -3,11 +3,12 @@
  const radio=new MeshCoreBLE();
  let connecting=false,sending=false,stop=false,poll=null,sendAbort=null;
  let receiveQueue=Promise.resolve(),receiveSource=null;
- const supported=window.isSecureContext&&!!navigator.bluetooth;
+ const supported=()=>window.isSecureContext&&!!navigator.bluetooth;
+ let lastSupport=null;
  const directMode=()=>$('bleMode').value==='direct';
  function refresh(){
   const direct=directMode();
-  $('bleConnect').disabled=!supported||connecting||radio.ready;
+  $('bleConnect').disabled=!supported()||connecting||radio.ready;
   $('bleDisconnect').disabled=!radio.ready;
   $('bleMode').disabled=sending;
   $('bleChannelGroup').hidden=direct;
@@ -126,7 +127,18 @@
  const reset=$('reset').onclick;
  $('reset').onclick=()=>{receiveQueue=receiveQueue.then(()=>{reset();receiveSource=null;});};
  new MutationObserver(refresh).observe($('outputBox'),{attributes:true,attributeFilter:['hidden']});
- document.addEventListener('visibilitychange',()=>{if(document.hidden&&sending)status('bleProgress','Pagina in background: il trasferimento può essere sospeso. Torna qui per controllare lo stato.');});
- if(!supported)status('bleStatus',window.isSecureContext?'Bluetooth web non disponibile in questo browser. Su Android usa Chrome. Su iPhone usa il trasferimento manuale.':'Per collegare la radio apri MeshImage via HTTPS o localhost.',true);
- refresh();
+ function recheckSupport(){
+  const available=supported();
+  if(available!==lastSupport&&!connecting&&!radio.ready){
+   status('bleStatus',available?'Bluetooth web disponibile. Collega un companion MeshCore BLE.':window.isSecureContext?'Bluetooth web non disponibile. Su Android usa Chrome. Su iPhone apri in Safari, abilita Beacio per questo sito e ricarica la pagina.':'Per collegare la radio apri MeshImage via HTTPS o localhost.',!available);
+  }
+  lastSupport=available;refresh();
+ }
+ window.addEventListener('focus',recheckSupport);
+ window.addEventListener('pageshow',recheckSupport);
+ document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden)recheckSupport();
+  else if(sending)status('bleProgress','Pagina in background: il trasferimento può essere sospeso. Torna qui per controllare lo stato.');
+ });
+ recheckSupport();
 })();

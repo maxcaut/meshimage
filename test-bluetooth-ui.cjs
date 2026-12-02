@@ -7,6 +7,7 @@ async function scenario(supported){
  const ids=['bleConnect','bleDisconnect','bleMode','bleChannelGroup','bleContactGroup','bleChannel','bleContact','bleInterval','bleRetries','bleStatus','bleSend','bleStop','bleProgress','reset','outputBox','allOutput'];
  const els=Object.fromEntries(ids.map(id=>[id,{disabled:false,hidden:false,value:'',textContent:'',classList:{toggle(){}},replaceChildren(){this.value='';},append(o){if(!this.value)this.value=o.value;}}]));
  els.bleInterval.value='0';els.bleRetries.value='1';els.bleMode.value='channel';els.reset.onclick=()=>{context.session=null;};
+ const windowEvents=new Map(),documentEvents=new Map();
  const received=[],sent=[],direct=[];let radio,directImpl=async()=>{};
  class FakeRadio{
   constructor(){radio=this;this.ready=false;this.device={name:'Test'};this.contacts=[{key:ALICE,type:1,name:'Alice'},{key:BOB,type:1,name:'Bob'}];}
@@ -16,9 +17,17 @@ async function scenario(supported){
   async sendDirect(key,text,options){direct.push({key,text,...options});return directImpl(key,text,options);}
   close(){this.ready=false;this.ondisconnect();}
  }
- const context=vm.createContext({window:{isSecureContext:true},navigator:{bluetooth:supported?{}:undefined},MeshCoreBLE:FakeRadio,MeshCodec,session:null,receiveParts:async text=>{received.push(text);context.session={};},$:id=>els[id],status:(id,text)=>{els[id].textContent=text;},MutationObserver:class{observe(){}},document:{createElement:()=>({}),addEventListener(){}},setInterval:()=>1,clearInterval(){},setTimeout,Date,Promise,AbortController});
+ const context=vm.createContext({window:{isSecureContext:true,addEventListener:(name,fn)=>windowEvents.set(name,fn)},navigator:{bluetooth:supported?{}:undefined},MeshCoreBLE:FakeRadio,MeshCodec,session:null,receiveParts:async text=>{received.push(text);context.session={};},$:id=>els[id],status:(id,text)=>{els[id].textContent=text;},MutationObserver:class{observe(){}},document:{createElement:()=>({}),addEventListener:(name,fn)=>documentEvents.set(name,fn)},setInterval:()=>1,clearInterval(){},setTimeout,Date,Promise,AbortController});
  vm.runInContext(fs.readFileSync('bluetooth-ui.js','utf8'),context);
- if(!supported){assert.equal(els.bleConnect.disabled,true);assert.match(els.bleStatus.textContent,/non disponibile/);return;}
+ if(!supported){
+  assert.equal(els.bleConnect.disabled,true);assert.match(els.bleStatus.textContent,/Beacio/);
+  // Model Safari after enabling an extension: capability detection, independent of user agent.
+  context.navigator.bluetooth={};windowEvents.get('focus')();
+  assert.equal(els.bleConnect.disabled,false);assert.match(els.bleStatus.textContent,/disponibile/);
+  delete context.navigator.bluetooth;windowEvents.get('pageshow')();assert.equal(els.bleConnect.disabled,true);
+  context.navigator.bluetooth={};documentEvents.get('visibilitychange')();assert.equal(els.bleConnect.disabled,false);
+  return;
+ }
  await els.bleConnect.onclick();assert.equal(els.bleSend.disabled,false);assert.equal(els.bleChannel.value,'1');
  const part=MeshCodec.messages(Uint8Array.of(1,1,1,1,0))[0];els.allOutput.value=part;
  await els.bleSend.onclick();assert.equal(sent[0].channel,1);assert.equal(sent[0].text,part);assert.match(els.bleProgress.textContent,/completato/);
