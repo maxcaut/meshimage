@@ -80,66 +80,11 @@ const tick=()=>new Promise(r=>setTimeout(r,5));
  m=mock();await radio.connect();m.drop=true;const pending=radio.command([10],[10]),queued=radio.command([10],[10]);
  m.device.gatt.disconnect();await assert.rejects(pending,/scollegata/);await assert.rejects(queued,/scollegata/);
  m=mock();await radio.connect();m.drop=true;
- await assert.rejects(radio.command([10],[10],10),e=>e.code==='COMMAND_TIMEOUT'&&e.written&&!e.replied&&/Scrittura Bluetooth completata/.test(e.message));assert.equal(radio.ready,false);assert.equal(m.device.gatt.connected,false);
+ await assert.rejects(radio.command([10],[10],10),/non risponde/);assert.equal(radio.ready,false);assert.equal(m.device.gatt.connected,false);
  m=mock();await radio.connect();m.state.holdWrite=true;
- await assert.rejects(radio.command([10],[10],10),e=>e.code==='COMMAND_TIMEOUT'&&!e.written&&e.replied&&/risposta MeshCore è arrivata/.test(e.message));assert.equal(radio.ready,false,'GATT write timeout must fire even after a response notification');
- m=mock();await radio.connect();m.drop=true;
- // A bridge write that never settles and never delivers a notification.
- radio.rx.writeValueWithResponse=()=>new Promise(()=>{});
- await assert.rejects(radio.command([10],[10],10),e=>e.code==='COMMAND_TIMEOUT'&&!e.written&&!e.replied&&/abbinamento o PIN/.test(e.message));
- // The first command gets the longer pairing budget; later commands keep their default.
- m=mock();const originalCommand=radio.command;const budgets=[];
- radio.command=function(bytes,expected,timeout,...rest){budgets.push([bytes[0],timeout]);return originalCommand.call(this,bytes,expected,timeout,...rest);};
- await radio.connect();assert.deepEqual(budgets.slice(0,2),[[1,30000],[22,undefined]]);radio.command=originalCommand;radio.close();
+ await assert.rejects(radio.command([10],[10],10),/non risponde/);assert.equal(radio.ready,false,'GATT write timeout must fire even after a response notification');
  m=mock();m.state.contactFrames=[];await radio.connect();assert.deepEqual(radio.contacts,[]);radio.close();
  m=mock();m.state.contactFrames=[Uint8Array.of(3)];await assert.rejects(radio.connect(),/Contatto non valido/);assert.equal(radio.ready,false);
  radio.close();
- // Safari/extension regression: getPrimaryService reports a disconnected GATT server.
- radio.setupDelayMs=0;radio.stateWaitMs=10;
- m=mock();let discoveries=0,connections=0;
- let getService=m.device.gatt.getPrimaryService.bind(m.device.gatt),connectGatt=m.device.gatt.connect.bind(m.device.gatt);
- m.device.gatt.connect=async()=>{connections++;return connectGatt();};
- m.device.gatt.getPrimaryService=async()=>{
-  if(++discoveries===1){m.device.gatt.connected=false;m.device.emit('gattserverdisconnected');throw Object.assign(Error('GATT Server is disconnected. Cannot retrieve services.'),{name:'NetworkError'});}
-  return getService();
- };
- const progress=[];radio.onprogress=text=>progress.push(text);
- await radio.connect();assert.equal(connections,2);assert.equal(discoveries,2);assert.equal(radio.ready,true);
- assert.equal(m.writes.filter(f=>f[0]===1).length,1,'startup retries must not repeat protocol commands');
- assert.ok(progress.some(text=>text.includes('2/3')));radio.close();
- // connect() may settle before the bridge exposes connected=true.
- m=mock();let checkedBeforeReady=false;
- m.device.gatt.connect=async()=>{const server=m.device.gatt;setTimeout(()=>{server.connected=true;},2);return server;};
- getService=m.device.gatt.getPrimaryService.bind(m.device.gatt);
- m.device.gatt.getPrimaryService=async()=>{if(!m.device.gatt.connected)checkedBeforeReady=true;return getService();};
- await radio.connect();assert.equal(checkedBeforeReady,false);radio.close();
- // Use the connected server returned by connect(), even if device.gatt is another wrapper.
- m=mock();const actualServer=m.device.gatt;
- m.device.gatt={connected:false,connect:()=>actualServer.connect(),disconnect:()=>actualServer.disconnect()};
- await radio.connect();await radio.send(1,part);assert.equal(radio.server,actualServer);radio.close();assert.equal(actualServer.connected,false);
- // Recovery also covers a link drop during characteristic discovery: start afresh.
- m=mock();getService=m.device.gatt.getPrimaryService.bind(m.device.gatt);let characteristics=0;
- m.device.gatt.getPrimaryService=async()=>{
-  const service=await getService(),getChar=service.getCharacteristic;
-  service.getCharacteristic=async uuid=>{
-   if(++characteristics===1){m.device.gatt.connected=false;m.device.emit('gattserverdisconnected');throw Object.assign(Error('GATT disconnected'),{name:'NetworkError'});}
-   return getChar(uuid);
-  };return service;
- };
- await radio.connect();assert.equal(radio.ready,true);radio.close();
- // Exhaustion is bounded and keeps a diagnostic stage; no radio messages are sent.
- m=mock();connections=0;discoveries=0;
- m.device.gatt.connect=async()=>{connections++;return m.device.gatt;};
- m.device.gatt.getPrimaryService=async()=>{discoveries++;throw Error('must not discover while disconnected');};
- await assert.rejects(radio.connect(),e=>e.code==='GATT_DISCONNECTED'&&e.stage==='apertura Bluetooth');
- assert.equal(connections,3);assert.equal(discoveries,0);assert.equal(m.writes.length,0);assert.equal(radio.ready,false);
- // Permissions and missing services cannot be fixed by retrying the connection.
- for(const name of ['NotAllowedError','SecurityError','NotFoundError']){
-  m=mock();discoveries=0;
-  m.device.gatt.getPrimaryService=async()=>{discoveries++;throw Object.assign(Error('Service unavailable'),{name});};
-  await assert.rejects(radio.connect(),e=>e.name===name&&e.stage==='ricerca servizio MeshCore');assert.equal(discoveries,1);assert.equal(m.writes.length,0);
- }
- radio.close();
- console.log('OK: BLE startup recovery (delayed state, transient disconnect, fresh discovery, distinct GATT wrappers), bounded attempts and diagnostic errors.');
  console.log('OK: BLE handshake, streaming contacts, channels, serialized writes, direct/channel legacy+V3, ACK matching/early/wrong/missing, cancellation, ambiguous contacts, disconnects and timeouts.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

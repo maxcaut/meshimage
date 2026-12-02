@@ -6,96 +6,37 @@ const hex=b=>Array.from(b,n=>n.toString(16).padStart(2,'0')).join('');
 const uint32=(b,offset)=>new DataView(b.buffer,b.byteOffset,b.byteLength).getUint32(offset,true);
 const decode=b=>new TextDecoder().decode(b).replace(/\0.*$/s,'');
 class MeshCoreBLE {
- constructor(){this.tail=Promise.resolve();this.pending=null;this.device=null;this.ready=false;this.onmessage=()=>{};this.ondisconnect=()=>{};this.onnotice=()=>{};this.epoch=0;this.contacts=[];this.direct=null;this.ackGraceMs=2000;this.server=null;this.preparing=false;this.setupDrops=0;this.setupDelayMs=400;this.stateWaitMs=1500;this.onprogress=()=>{};this.phase='selezione dispositivo';this.startupTimeoutMs=30000;}
+ constructor(){this.tail=Promise.resolve();this.pending=null;this.device=null;this.ready=false;this.onmessage=()=>{};this.ondisconnect=()=>{};this.onnotice=()=>{};this.epoch=0;this.contacts=[];this.direct=null;this.ackGraceMs=2000;}
  async connect(){
   if(!root.isSecureContext)throw Error('Bluetooth richiede HTTPS o localhost.');
   if(!navigator.bluetooth)throw Error('Web Bluetooth non disponibile. Su Android usa Chrome; su iPhone usa Safari con Beacio abilitato per questo sito.');
   const epoch=++this.epoch;
   const device=await navigator.bluetooth.requestDevice({filters:[{services:[SERVICE]}]});
   this.device=device;
-  this.disconnected=()=>{if(this.preparing)this.setupDrops++;else this.cleanup();};device.addEventListener('gattserverdisconnected',this.disconnected);
+  this.disconnected=()=>this.cleanup();device.addEventListener('gattserverdisconnected',this.disconnected);
   try{
-   await this.openTransport(device,epoch);
-   this.progress('avvio protocollo MeshCore');
+   const server=await device.gatt.connect();
+   const service=await server.getPrimaryService(SERVICE);
+   this.rx=await service.getCharacteristic(RX);this.tx=await service.getCharacteristic(TX);
+   this.notify=e=>{const v=e.target.value;this.frame(new Uint8Array(v.buffer,v.byteOffset,v.byteLength));};
+   this.tx.addEventListener('characteristicvaluechanged',this.notify);await this.tx.startNotifications();
+   if(epoch!==this.epoch)throw Error('Connessione annullata.');
    const start=new Uint8Array(17);start[0]=1;start.set(new TextEncoder().encode('MeshImage'),8);
-   await this.command(start,[5],this.startupTimeoutMs);
-   this.progress('lettura versione protocollo MeshCore');
-   await this.command([22,3],[13]);
-   this.progress('lettura canali');
+   await this.command(start,[5]);await this.command([22,3],[13]);
    const channels=[];
    for(let i=0;i<64;i++){
     let f;try{f=await this.command([31,i],[18]);}catch(e){if(e.code===2||e.code===6)break;throw e;}
     if(f.length<50||f[1]!==i)throw Error('Risposta canale non valida.');
     const name=decode(f.slice(2,34));if(name)channels.push({index:i,name});
    }
-   this.progress('lettura contatti');
    this.contacts=await this.getContacts();
    this.ready=true;return channels;
-  }catch(e){
-   const phase=this.phase;this.close();
-   if(e.name==='AbortError')throw e;
-   const transient=e.code==='GATT_DISCONNECTED'||e.name==='NetworkError'||/GATT.*disconnect|not connected/i.test(e.message||'');
-   const hint=transient?'La connessione Bluetooth non è rimasta attiva. Scollega il companion dall’app MeshCore e dalle altre schede Safari, poi riprova. ':'';
-   const error=new Error(`Connessione non completata: ${phase}. ${hint}${e.message||e}`);
-   error.name=e.name||'Error';error.code=e.code;error.stage=phase;error.cause=e;throw error;
-  }
- }
- progress(phase,attempt){
-  this.phase=phase;
-  this.onprogress(`${phase.charAt(0).toUpperCase()+phase.slice(1)}${attempt?` · tentativo ${attempt}/3`:''}…`);
- }
- checkSetup(device,epoch){
-  if(epoch!==this.epoch||this.device!==device)throw Object.assign(Error('Connessione annullata.'),{name:'AbortError'});
- }
- async waitForServer(device,server,epoch){
-  const deadline=Date.now()+this.stateWaitMs;
-  while(true){
-   this.checkSetup(device,epoch);
-   // Some bridges return a different server wrapper from the device.gatt getter.
-   if(server?.connected)return server;
-   if(device.gatt?.connected)return device.gatt;
-   if(Date.now()>=deadline)throw Object.assign(Error('Il server GATT non risulta connesso dopo connect().'),{code:'GATT_DISCONNECTED'});
-   await new Promise(resolve=>setTimeout(resolve,Math.min(50,this.stateWaitMs)));
-  }
- }
- async openTransport(device,epoch){
-  this.preparing=true;
-  try{
-   for(let attempt=1;attempt<=3;attempt++){
-    this.checkSetup(device,epoch);
-    let server,tx,notify;
-    const drops=this.setupDrops;
-    try{
-     this.progress('apertura Bluetooth',attempt);
-     server=await device.gatt.connect();
-     server=await this.waitForServer(device,server,epoch);
-     this.progress('ricerca servizio MeshCore',attempt);
-     const service=await server.getPrimaryService(SERVICE);this.checkSetup(device,epoch);
-     this.progress('lettura caratteristiche Bluetooth',attempt);
-     const rx=await service.getCharacteristic(RX);this.checkSetup(device,epoch);
-     tx=await service.getCharacteristic(TX);this.checkSetup(device,epoch);
-     notify=e=>{if(epoch!==this.epoch||this.tx!==tx)return;const v=e.target.value;this.frame(new Uint8Array(v.buffer,v.byteOffset,v.byteLength));};
-     tx.addEventListener('characteristicvaluechanged',notify);
-     this.progress('attivazione ricezione Bluetooth',attempt);
-     await tx.startNotifications();this.checkSetup(device,epoch);
-     if(!server.connected||drops!==this.setupDrops)throw Object.assign(Error('La radio si è scollegata durante la preparazione Bluetooth.'),{code:'GATT_DISCONNECTED'});
-     this.server=server;this.rx=rx;this.tx=tx;this.notify=notify;return;
-    }catch(e){
-     if(tx&&notify)tx.removeEventListener('characteristicvaluechanged',notify);
-     try{(server||device.gatt)?.disconnect();}catch{}
-     this.checkSetup(device,epoch);
-     const retryable=e.code==='GATT_DISCONNECTED'||e.name==='NetworkError'||/GATT.*disconnect|not connected/i.test(e.message||'');
-     if(!retryable||attempt===3)throw e;
-     this.onprogress(`Bluetooth interrotto durante ${this.phase}. Nuovo tentativo ${attempt+1}/3…`);
-     await new Promise(resolve=>setTimeout(resolve,this.setupDelayMs*attempt));
-    }
-   }
-  }finally{this.preparing=false;}
+  }catch(e){this.close();throw e;}
  }
  command(bytes,expected,timeout=10000,consume=null){
   const epoch=this.epoch;
   const run=()=>new Promise((resolve,reject)=>{
-   if(epoch!==this.epoch||!this.server?.connected||!this.rx){reject(Error('Radio scollegata.'));return;}
+   if(epoch!==this.epoch||!this.device?.gatt.connected||!this.rx){reject(Error('Radio scollegata.'));return;}
    let timer,settled=false,written=false,replied=false,response,responseError;
    const settle=(error,value)=>{
     if(settled)return;settled=true;clearTimeout(timer);
@@ -108,11 +49,7 @@ class MeshCoreBLE {
     if(replied)return;replied=true;response=value;responseError=error;
     if(written)settle(error,value);
    };
-   const expired=()=>{
-    const detail=!written?(replied?'La risposta MeshCore è arrivata, ma la scrittura Bluetooth non risulta completata.':'La scrittura Bluetooth non risulta completata. Verifica anche eventuali richieste di abbinamento o PIN su iPhone/Beacio.'):'Scrittura Bluetooth completata, ma nessuna risposta MeshCore attesa ricevuta. Verifica che il companion sia libero da altre connessioni e che Beacio sia attivo per questa pagina.';
-    const error=Object.assign(Error(`La radio non risponde. ${detail} Comando 0x${bytes[0].toString(16).padStart(2,'0')}. Ricollega il companion prima di riprovare.`),{code:'COMMAND_TIMEOUT',command:bytes[0],written,replied});
-    settle(error);if(epoch===this.epoch)this.close();
-   };
+   const expired=()=>{settle(Error('La radio non risponde. Ricollega il companion prima di riprovare.'));if(epoch===this.epoch)this.close();};
    timer=setTimeout(expired,timeout);
    this.pending={expected,finish,consume,touch:()=>{clearTimeout(timer);timer=setTimeout(expired,timeout);}};
    Promise.resolve().then(()=>{
@@ -206,9 +143,9 @@ class MeshCoreBLE {
   this.pending?.finish(Error('Radio scollegata.'));
   if(this.tx&&this.notify)this.tx.removeEventListener('characteristicvaluechanged',this.notify);
   if(this.device&&this.disconnected)this.device.removeEventListener('gattserverdisconnected',this.disconnected);
-  this.rx=null;this.tx=null;this.server=null;this.ondisconnect();
+  this.rx=null;this.tx=null;this.ondisconnect();
  }
- close(){const server=this.server||this.device?.gatt;this.cleanup();try{server?.disconnect();}catch{}this.device=null;}
+ close(){const device=this.device;this.cleanup();if(device?.gatt.connected)device.gatt.disconnect();this.device=null;}
 }
 root.MeshCoreBLE=MeshCoreBLE;if(typeof module!=='undefined')module.exports=MeshCoreBLE;
 })(globalThis);
