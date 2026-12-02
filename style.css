@@ -3,3 +3,5 @@
 .radio-panel{margin-bottom:24px}.radio-panel label{display:block;font-size:14px;font-weight:650;margin:16px 0 8px}.radio-panel select{margin-bottom:0}.radio-panel .section-head{margin-bottom:18px}
 
 #sendDialog{width:min(480px,calc(100% - 32px));max-height:calc(100dvh - 40px);overflow:auto;border:1px solid #dce5dd;border-radius:18px;padding:28px;color:#182d26;background:#fff;box-shadow:0 20px 70px #102e3033}#sendDialog::backdrop{background:#102e30aa}#sendDialog h2{margin-bottom:18px}#sendDialog label{display:block;font-size:14px;font-weight:650;margin-top:22px}#sendDialog progress{display:block;width:100%;height:18px;margin:12px 0;accent-color:#214d37}#sendDialog .actions{margin-top:24px}
+
+button.badge{font-size:13px;font-weight:400;border:1px solid #d5e1d9;border-radius:30px;padding:7px 12px;background:transparent;color:#446453}button.badge:hover:not(:disabled){background:#e6ece7}.update-status{max-width:1120px;margin:10px auto 0;padding:0 28px}@media(max-width:680px){button.badge{font-size:11px;max-width:55%}.update-status{padding:0 20px}}

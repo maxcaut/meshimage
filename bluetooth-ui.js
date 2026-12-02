@@ -130,7 +130,7 @@
   const parts=$('allOutput').value.trim().split('\n');
   const interval=Number($('bleInterval').value),retries=Number($('bleRetries').value);
   try{parts.forEach(MeshCodec.parse);}catch(e){sendProgress(e.message,true);return;}
-  sending=true;stop=false;sendAbort=new AbortController();refresh();let completed=0;
+  sending=true;window.dispatchEvent(new CustomEvent('meshimage-transfer',{detail:true}));stop=false;sendAbort=new AbortController();refresh();let completed=0;
   const unit=direct?'confermate dal companion destinatario':'accettate dalla radio';
   $('sendDialogTitle').textContent='Invio in corso';
   $('sendDialogWarning').hidden=false;$('sendDialogStop').hidden=false;$('sendDialogStop').disabled=false;$('sendDialogClose').hidden=true;
@@ -173,7 +173,7 @@
   }finally{
    $('sendDialogTitle').textContent=completed===parts.length?'Invio completato':stop?'Invio fermato':'Invio interrotto';
    $('sendDialogWarning').hidden=true;$('sendDialogStop').hidden=true;$('sendDialogClose').hidden=false;
-   sending=false;sendAbort=null;refresh();$('sendDialogClose').focus();
+   sending=false;window.dispatchEvent(new CustomEvent('meshimage-transfer',{detail:false}));sendAbort=null;refresh();$('sendDialogClose').focus();
   }
  };
  const reset=$('reset').onclick;

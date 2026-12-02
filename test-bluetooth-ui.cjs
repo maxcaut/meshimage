@@ -17,7 +17,7 @@ async function scenario(supported){
   async sendDirect(key,text,options){if(text.startsWith('MeshImage '))return;direct.push({key,text,...options});return directImpl(key,text,options);}
   close(){this.ready=false;this.ondisconnect();}
  }
- const context=vm.createContext({window:{isSecureContext:true,addEventListener:(name,fn)=>windowEvents.set(name,fn)},navigator:{bluetooth:supported?{}:undefined},MeshCoreBLE:FakeRadio,MeshCodec,session:null,receiveParts:async text=>{received.push(text);context.session={};},$:id=>els[id],status:(id,text)=>{els[id].textContent=text;},MutationObserver:class{observe(){}},document:{createElement:()=>({}),addEventListener:(name,fn)=>documentEvents.set(name,fn)},setInterval:()=>1,clearInterval(){},setTimeout,Date,Promise,AbortController});
+ const context=vm.createContext({CustomEvent:class{constructor(type,options){this.type=type;this.detail=options.detail;}},window:{dispatchEvent(){},isSecureContext:true,addEventListener:(name,fn)=>windowEvents.set(name,fn)},navigator:{bluetooth:supported?{}:undefined},MeshCoreBLE:FakeRadio,MeshCodec,session:null,receiveParts:async text=>{received.push(text);context.session={};},$:id=>els[id],status:(id,text)=>{els[id].textContent=text;},MutationObserver:class{observe(){}},document:{createElement:()=>({}),addEventListener:(name,fn)=>documentEvents.set(name,fn)},setInterval:()=>1,clearInterval(){},setTimeout,Date,Promise,AbortController});
  vm.runInContext(fs.readFileSync('bluetooth-ui.js','utf8'),context);
  if(!supported){
   assert.equal(els.bleConnect.disabled,true);assert.match(els.bleStatus.textContent,/Beacio/);
