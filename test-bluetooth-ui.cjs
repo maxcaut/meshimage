@@ -52,5 +52,8 @@ async function scenario(supported){
  direct.length=0;directImpl=async(key,text,{signal})=>new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(Object.assign(Error('Stopped'),{name:'AbortError'})),{once:true}));
  const sending=els.bleSend.onclick();await tick();assert.equal(els.bleMode.disabled,true);assert.equal(els.bleContact.disabled,true);els.bleStop.onclick();await sending;assert.equal(direct.length,1);assert.match(els.bleProgress.textContent,/Invio fermato/);assert.equal(els.bleMode.disabled,false);
  els.bleDisconnect.onclick();assert.equal(els.bleSend.disabled,true);
+ // Missing GATT services are diagnostic failures, not cancellation of the device picker.
+ radio.connect=async()=>{radio.onprogress('Ricerca servizio MeshCore · tentativo 1/3…');throw Object.assign(Error('Connessione non completata: ricerca servizio MeshCore.'),{name:'NotFoundError',stage:'ricerca servizio MeshCore'});};
+ await els.bleConnect.onclick();assert.match(els.bleStatus.textContent,/ricerca servizio MeshCore/);assert.doesNotMatch(els.bleStatus.textContent,/Selezione annullata/);
 }
 (async()=>{await scenario(false);await scenario(true);console.log('OK: browser fallback, channel/direct selection, ACK retries and identity, bounded failure, stop/cancel, sender/channel isolation, ambiguous prefixes, reset and disconnect UI.');})().catch(e=>{console.error(e);process.exitCode=1;});

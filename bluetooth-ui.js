@@ -25,6 +25,7 @@
   status('bleStatus','Radio scollegata. Le parti già ricevute restano disponibili.');refresh();
  }
  radio.ondisconnect=disconnected;
+ radio.onprogress=text=>status('bleStatus',text);
  function drain(){radio.drain().catch(e=>status('bleStatus',e.message,true));}
  radio.onnotice=drain;
  radio.onmessage=message=>{
@@ -70,7 +71,7 @@
    $('bleContact').value='';
    status('bleStatus',`Collegato a ${radio.device.name||'MeshCore'}. ${channels.length} canali e ${contacts.length} contatti personali. Scegli la destinazione prima del trasferimento.`);
    drain();poll=setInterval(drain,10000);
-  }catch(e){status('bleStatus',e.name==='NotFoundError'?'Selezione annullata o nessun companion disponibile.':e.message,true);}
+  }catch(e){status('bleStatus',e.name==='NotFoundError'&&!e.stage?'Selezione annullata o nessun companion disponibile.':e.message,true);}
   finally{connecting=false;refresh();}
  };
  $('bleDisconnect').onclick=()=>radio.close();
