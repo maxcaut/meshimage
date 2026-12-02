@@ -1,0 +1,132 @@
+'use strict';
+(()=>{
+ const radio=new MeshCoreBLE();
+ let connecting=false,sending=false,stop=false,poll=null,sendAbort=null;
+ let receiveQueue=Promise.resolve(),receiveSource=null;
+ const supported=window.isSecureContext&&!!navigator.bluetooth;
+ const directMode=()=>$('bleMode').value==='direct';
+ function refresh(){
+  const direct=directMode();
+  $('bleConnect').disabled=!supported||connecting||radio.ready;
+  $('bleDisconnect').disabled=!radio.ready;
+  $('bleMode').disabled=sending;
+  $('bleChannelGroup').hidden=direct;
+  $('bleContactGroup').hidden=!direct;
+  $('bleChannel').disabled=!radio.ready||sending;
+  $('bleContact').disabled=!radio.ready||sending;
+  $('bleInterval').disabled=sending;
+  $('bleRetries').disabled=sending;
+  $('bleSend').disabled=!radio.ready||sending||!(direct?$('bleContact').value:$('bleChannel').value)||$('outputBox').hidden;
+  $('bleStop').disabled=!sending;
+ }
+ function disconnected(){
+  clearInterval(poll);stop=true;
+  status('bleStatus','Radio scollegata. Le parti già ricevute restano disponibili.');refresh();
+ }
+ radio.ondisconnect=disconnected;
+ function drain(){radio.drain().catch(e=>status('bleStatus',e.message,true));}
+ radio.onnotice=drain;
+ radio.onmessage=message=>{
+  const direct=message.type==='direct';
+  if(direct!==directMode())return;
+  let part,origin;
+  if(direct){
+   const key=$('bleContact').value;
+   if(!key||message.sender!==key.slice(0,12))return;
+   // The radio identifies senders using six bytes: reject ambiguous local contacts.
+   if(radio.contacts.filter(c=>c.key.startsWith(message.sender)).length!==1)return;
+   part=message.text;origin=`direct:${key}`;
+  }else{
+   if(String(message.channel)!==$('bleChannel').value)return;
+   const match=/(?:^|: )(MI1:[a-f0-9]{8}:\d{4}:\d{4}:[A-Za-z0-9_-]{1,93})$/.exec(message.text);
+   if(!match)return;
+   part=match[1];origin=`channel:${message.channel}:${message.text.slice(0,match.index)}`;
+  }
+  try{MeshCodec.parse(part);}catch{return;}
+  receiveQueue=receiveQueue.then(async()=>{
+   if(session&&receiveSource!==null&&receiveSource!==origin){
+    status('bleStatus','Parte di un altro mittente ignorata. Azzera la ricezione per cambiare immagine.',true);return;
+   }
+   await receiveParts(part);if(session)receiveSource=origin;
+  }).catch(e=>status('bleStatus',e.message,true));
+ };
+ function addOption(select,value,label,disabled=false){
+  const o=document.createElement('option');o.value=value;o.textContent=label;o.disabled=disabled;select.append(o);
+ }
+ $('bleConnect').onclick=async()=>{
+  connecting=true;refresh();status('bleStatus','Seleziona il companion e attendi la lettura di canali e contatti…');
+  try{
+   const channels=await radio.connect();
+   $('bleChannel').replaceChildren();$('bleContact').replaceChildren();
+   for(const c of channels)addOption($('bleChannel'),String(c.index),`${c.index} · ${c.name}`);
+   const contacts=radio.contacts.filter(c=>c.type===1);
+   // A placeholder prevents a direct message being sent to a preselected contact.
+   addOption($('bleContact'),'','Seleziona un contatto');
+   for(const c of contacts){
+    const ambiguous=radio.contacts.filter(other=>other.key.startsWith(c.key.slice(0,12))).length!==1;
+    addOption($('bleContact'),c.key,`${c.name||'Senza nome'} · ${c.key.slice(0,12)}${ambiguous?' · prefisso ambiguo':''}`,ambiguous);
+   }
+   $('bleContact').value='';
+   status('bleStatus',`Collegato a ${radio.device.name||'MeshCore'}. ${channels.length} canali e ${contacts.length} contatti personali. Scegli la destinazione prima del trasferimento.`);
+   drain();poll=setInterval(drain,10000);
+  }catch(e){status('bleStatus',e.name==='NotFoundError'?'Selezione annullata o nessun companion disponibile.':e.message,true);}
+  finally{connecting=false;refresh();}
+ };
+ $('bleDisconnect').onclick=()=>radio.close();
+ $('bleChannel').onchange=refresh;
+ $('bleContact').onchange=refresh;
+ $('bleMode').onchange=()=>{
+  refresh();status('bleProgress',directMode()?'Ogni parte attende la conferma del companion destinatario.':'La conferma della radio non garantisce la consegna al destinatario.');
+ };
+ $('bleStop').onclick=()=>{
+  stop=true;sendAbort?.abort();
+  status('bleProgress','Arresto richiesto: una parte già affidata alla radio può essere ancora trasmessa.');
+ };
+ async function pause(interval){
+  const until=Date.now()+interval;
+  while(!stop&&Date.now()<until)await new Promise(r=>setTimeout(r,Math.min(250,until-Date.now())));
+ }
+ $('bleSend').onclick=async()=>{
+  if(sending||!radio.ready)return;
+  const direct=directMode(),key=$('bleContact').value,channel=Number($('bleChannel').value);
+  if(!(direct?key:$('bleChannel').value))return;
+  const parts=$('allOutput').value.trim().split('\n');
+  const interval=Number($('bleInterval').value),retries=Number($('bleRetries').value);
+  try{parts.forEach(MeshCodec.parse);}catch(e){status('bleProgress',e.message,true);return;}
+  sending=true;stop=false;sendAbort=new AbortController();refresh();let completed=0;
+  const unit=direct?'confermate dal companion destinatario':'accettate dalla radio';
+  try{
+   for(const part of parts){
+    if(stop)break;
+    if(direct){
+     // A retry preserves message identity; only the protocol attempt byte changes.
+     const timestamp=Math.floor(Date.now()/1000);
+     for(let attempt=0;attempt<=retries;attempt++){
+      if(stop)break;
+      status('bleProgress',`Parte ${completed+1}/${parts.length} · tentativo ${attempt+1}/${retries+1}: attendo conferma del destinatario…`);
+      try{await radio.sendDirect(key,part,{attempt,timestamp,signal:sendAbort.signal});break;}
+      catch(e){
+       if(e.code!=='ACK_TIMEOUT'||attempt===retries||stop)throw e;
+       status('bleProgress',`Conferma mancante per la parte ${completed+1}. Attendo prima del reinvio…`);
+       await pause(interval);
+      }
+     }
+     if(stop)break;
+    }else await radio.send(channel,part);
+    completed++;
+    status('bleProgress',`${completed}/${parts.length} parti ${unit}.`);
+    if(completed<parts.length)await pause(interval);
+   }
+   status('bleProgress',`${stop?'Invio fermato':'Invio completato'}: ${completed}/${parts.length} parti ${unit}. ${stop?'Un nuovo invio riparte dalla prima parte; i duplicati sono ignorati dal destinatario.':'Controlla in MeshImage sul destinatario che l’immagine sia completa.'}`);
+  }catch(e){
+   const text=stop||e.name==='AbortError'?'Invio fermato. Una parte già inviata può ancora arrivare.':`${e.message} Invio interrotto.`;
+   status('bleProgress',`${text} ${completed}/${parts.length} parti ${unit}. Un nuovo invio riparte dalla prima parte.`,!stop);
+  }finally{sending=false;sendAbort=null;refresh();}
+ };
+ const reset=$('reset').onclick;
+ $('reset').onclick=()=>{receiveQueue=receiveQueue.then(()=>{reset();receiveSource=null;});};
+ new MutationObserver(refresh).observe($('outputBox'),{attributes:true,attributeFilter:['hidden']});
+ document.addEventListener('visibilitychange',()=>{if(document.hidden&&sending)status('bleProgress','Pagina in background: il trasferimento può essere sospeso. Torna qui per controllare lo stato.');});
+ if(!supported)status('bleStatus',window.isSecureContext?'Bluetooth web non disponibile in questo browser. Su Android usa Chrome. Su iPhone usa il trasferimento manuale.':'Per collegare la radio apri MeshImage via HTTPS o localhost.',true);
+ refresh();
+})();

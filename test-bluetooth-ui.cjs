@@ -1,0 +1,47 @@
+'use strict';
+const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
+const MeshCodec=require('./codec.js');
+const ALICE='010203040506'+'11'.repeat(26),BOB='102030405060'+'22'.repeat(26);
+const tick=()=>new Promise(setImmediate);
+async function scenario(supported){
+ const ids=['bleConnect','bleDisconnect','bleMode','bleChannelGroup','bleContactGroup','bleChannel','bleContact','bleInterval','bleRetries','bleStatus','bleSend','bleStop','bleProgress','reset','outputBox','allOutput'];
+ const els=Object.fromEntries(ids.map(id=>[id,{disabled:false,hidden:false,value:'',textContent:'',classList:{toggle(){}},replaceChildren(){this.value='';},append(o){if(!this.value)this.value=o.value;}}]));
+ els.bleInterval.value='0';els.bleRetries.value='1';els.bleMode.value='channel';els.reset.onclick=()=>{context.session=null;};
+ const received=[],sent=[],direct=[];let radio,directImpl=async()=>{};
+ class FakeRadio{
+  constructor(){radio=this;this.ready=false;this.device={name:'Test'};this.contacts=[{key:ALICE,type:1,name:'Alice'},{key:BOB,type:1,name:'Bob'}];}
+  async connect(){this.ready=true;return[{index:1,name:'Images'}];}
+  async drain(){}
+  async send(channel,text){sent.push({channel,text});}
+  async sendDirect(key,text,options){direct.push({key,text,...options});return directImpl(key,text,options);}
+  close(){this.ready=false;this.ondisconnect();}
+ }
+ const context=vm.createContext({window:{isSecureContext:true},navigator:{bluetooth:supported?{}:undefined},MeshCoreBLE:FakeRadio,MeshCodec,session:null,receiveParts:async text=>{received.push(text);context.session={};},$:id=>els[id],status:(id,text)=>{els[id].textContent=text;},MutationObserver:class{observe(){}},document:{createElement:()=>({}),addEventListener(){}},setInterval:()=>1,clearInterval(){},setTimeout,Date,Promise,AbortController});
+ vm.runInContext(fs.readFileSync('bluetooth-ui.js','utf8'),context);
+ if(!supported){assert.equal(els.bleConnect.disabled,true);assert.match(els.bleStatus.textContent,/non disponibile/);return;}
+ await els.bleConnect.onclick();assert.equal(els.bleSend.disabled,false);assert.equal(els.bleChannel.value,'1');
+ const part=MeshCodec.messages(Uint8Array.of(1,1,1,1,0))[0];els.allOutput.value=part;
+ await els.bleSend.onclick();assert.equal(sent[0].channel,1);assert.equal(sent[0].text,part);assert.match(els.bleProgress.textContent,/completato/);
+ radio.onmessage({channel:0,text:`Alice: ${part}`});radio.onmessage({channel:1,text:`Alice: ${part}`});
+ await tick();assert.deepEqual(received,[part]);
+ radio.onmessage({channel:1,text:`Bob: ${part}`});await tick();assert.equal(received.length,1);
+ els.reset.onclick();await tick();radio.onmessage({channel:1,text:`Bob: ${part}`});await tick();assert.equal(received.length,2);
+ els.reset.onclick();await tick();
+ els.bleMode.value='direct';els.bleMode.onchange();assert.equal(els.bleSend.disabled,true,'explicit recipient selection required');assert.equal(els.bleContactGroup.hidden,false);
+ els.bleContact.value=ALICE;els.bleContact.onchange();assert.equal(els.bleSend.disabled,false);
+ directImpl=async(key,text,options)=>{if(options.attempt===0)throw Object.assign(Error('Missing ACK'),{code:'ACK_TIMEOUT'});};
+ await els.bleSend.onclick();assert.equal(direct.length,2);assert.equal(direct[0].key,ALICE);assert.equal(direct[0].text,part);assert.equal(direct[0].timestamp,direct[1].timestamp);assert.equal(direct[1].attempt,1);assert.match(els.bleProgress.textContent,/confermate dal companion destinatario/);
+ radio.onmessage({channel:1,text:`Alice: ${part}`});radio.onmessage({type:'direct',sender:BOB.slice(0,12),text:part});radio.onmessage({type:'direct',sender:ALICE.slice(0,12),text:'garbage'});await tick();assert.equal(received.length,2);
+ radio.onmessage({type:'direct',sender:ALICE.slice(0,12),text:part});await tick();assert.equal(received.length,3);
+ els.bleContact.value=BOB;els.bleContact.onchange();radio.onmessage({type:'direct',sender:BOB.slice(0,12),text:part});await tick();assert.equal(received.length,3,'must reset before mixing senders');
+ els.reset.onclick();await tick();radio.onmessage({type:'direct',sender:BOB.slice(0,12),text:part});await tick();assert.equal(received.length,4);
+ const collision={key:BOB.slice(0,12)+'55'.repeat(26),type:1,name:'Ambiguous'};radio.contacts.push(collision);radio.onmessage({type:'direct',sender:BOB.slice(0,12),text:part});await tick();assert.equal(received.length,4);radio.contacts.pop();
+ els.allOutput.value=MeshCodec.messages(new Uint8Array(100)).join('\n');
+ direct.length=0;directImpl=async()=>{throw Object.assign(Error('Missing ACK'),{code:'ACK_TIMEOUT'});};
+ await els.bleSend.onclick();assert.equal(direct.length,2,'stop at failed part after bounded attempts');assert.equal(direct[0].text,direct[1].text);assert.match(els.bleProgress.textContent,/Invio interrotto/);
+ direct.length=0;directImpl=async()=>{throw Error('Radio error');};await els.bleSend.onclick();assert.equal(direct.length,1,'never retry command errors');
+ direct.length=0;directImpl=async(key,text,{signal})=>new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(Object.assign(Error('Stopped'),{name:'AbortError'})),{once:true}));
+ const sending=els.bleSend.onclick();await tick();assert.equal(els.bleMode.disabled,true);assert.equal(els.bleContact.disabled,true);els.bleStop.onclick();await sending;assert.equal(direct.length,1);assert.match(els.bleProgress.textContent,/Invio fermato/);assert.equal(els.bleMode.disabled,false);
+ els.bleDisconnect.onclick();assert.equal(els.bleSend.disabled,true);
+}
+(async()=>{await scenario(false);await scenario(true);console.log('OK: browser fallback, channel/direct selection, ACK retries and identity, bounded failure, stop/cancel, sender/channel isolation, ambiguous prefixes, reset and disconnect UI.');})().catch(e=>{console.error(e);process.exitCode=1;});
