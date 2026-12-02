@@ -26,8 +26,21 @@ $('sharePNG').onclick=async()=>{
  catch(e){if(e.name!=='AbortError')status('receiveStatus','Condivisione non disponibile. Usa Scarica PNG oppure Apri PNG e salva l’immagine.',true);}
 };
 async function receiveParts(text){try{text=text.trim();if(!text)throw Error('Incolla almeno una parte ricevuta.');if(text.length>1300000)throw Error('Testo troppo lungo. Incolla solo le parti di un’immagine.');const parsed=text.split(/\r?\n/).map(s=>s.trim()).filter(Boolean).map(MeshCodec.parse);const next=session?{...session,parts:new Map(session.parts)}:{id:parsed[0].id,total:parsed[0].total,parts:new Map()};for(const p of parsed){if(p.id!==next.id||p.total!==next.total)throw Error('Parti di immagini diverse: azzera la ricezione prima di iniziare un’altra immagine.');if(next.parts.has(p.index)&&next.parts.get(p.index)!==p.data)throw Error(`La parte ${p.index} è diversa da quella già ricevuta.`);next.parts.set(p.index,p.data);}if(next.parts.size===next.total){const bytes=MeshCodec.assemble(Array.from({length:next.total},(_,i)=>next.parts.get(i+1)));if(MeshCodec.crc(bytes)!==next.id)throw Error('Controllo d’integrità fallito. Una parte è danneggiata: azzera e incolla nuovamente i messaggi.');const {w,h,rgba}=await PhotoCodec.decode(bytes);$('received').width=w;$('received').height=h;$('received').getContext('2d').putImageData(new ImageData(rgba,w,h),0,0);await prepareReceivedPNG($('received'));$('receivedInfo').textContent=`${w} × ${h} pixel · tutte le ${next.total} parti verificate`;$('receivedBox').hidden=false;status('receiveStatus','Immagine completa. Puoi salvarla come PNG.');}else{const missing=Array.from({length:next.total},(_,i)=>i+1).filter(i=>!next.parts.has(i));status('receiveStatus',`Ricevute ${next.parts.size}/${next.total} parti. Mancano: ${missing.slice(0,20).join(', ')}${missing.length>20?'…':''}.`);}session=next;$('incoming').value='';}catch(e){status('receiveStatus',e.message,true);}}
-$('decode').onclick=()=>receiveParts($('incoming').value);
-$('reset').onclick=()=>{session=null;$('incoming').value='';$('receivedBox').hidden=true;clearReceivedPNG();status('receiveStatus','Ricezione azzerata. Incolla le parti della nuova immagine.');};
+$('decode').onclick=async()=>{
+ try{
+  const groups=MeshCodec.extract($('incoming').value);
+  if(!groups.length)throw Error('Nessuna parte MI1 valida trovata. Incolla i messaggi completi della chat.');
+  const select=$('importImage'),previous=select.value;
+  select.replaceChildren();
+  for(const group of groups){const option=document.createElement('option');option.value=`${group.id}:${group.total}`;option.textContent=`${group.id} · ${group.indices.size}/${group.total} parti`;select.append(option);}
+  $('importImageGroup').hidden=groups.length<2;
+  if(groups.some(g=>`${g.id}:${g.total}`===previous))select.value=previous;
+  else if(groups.length>1){status('receiveStatus','Trovate più immagini. Scegli quale recuperare, poi premi Decodifica immagine.');return;}
+  const group=groups.find(g=>`${g.id}:${g.total}`===select.value)||groups[0];
+  await receiveParts(group.lines.join('\n'));
+ }catch(e){status('receiveStatus',e.message,true);}
+};
+$('reset').onclick=()=>{session=null;$('incoming').value='';$('importImageGroup').hidden=true;$('importImage').replaceChildren();$('receivedBox').hidden=true;clearReceivedPNG();status('receiveStatus','Ricezione azzerata. Incolla le parti della nuova immagine.');};
 function network(){$('network').textContent=navigator.onLine?'Pronto sul dispositivo':'Modalità offline';}window.addEventListener('online',network);window.addEventListener('offline',network);network();
 if('serviceWorker'in navigator&&/^https?:$/.test(location.protocol)){navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{$('offlineStatus').textContent='App pronta per l’uso offline.';}).catch(()=>{$('offlineStatus').textContent='Cache offline non disponibile: usa HTTPS o localhost e riapri l’app.';});}else $('offlineStatus').textContent='Per abilitare la PWA, apri l’app tramite HTTPS o localhost.';
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;$('install').hidden=false;});$('install').onclick=async()=>{if(installPrompt){await installPrompt.prompt();installPrompt=null;$('install').hidden=true;}};

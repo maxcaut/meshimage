@@ -34,3 +34,14 @@ console.log('OK: le 12 parti incollate dalla chat ricostruiscono il CRC original
 console.log('OK: 12 round trip, limiti messaggi, CRC32 e input non validi.');
 
 const large=Uint8Array.from({length:180000},(_,i)=>i%256),chunks=C.messages(large);assert(chunks.length>133);assert(chunks.every(p=>p.length<=120));assert.deepEqual(C.assemble(chunks.map(p=>C.parse(p).data)),large);console.log('OK: round trip di 180 KB, oltre il precedente limite di ricezione.');
+
+// Import chat exports without mixing images or accepting truncated oversized tokens.
+{
+ const codec=require('./codec.js');
+ const a=codec.messages(new Uint8Array(100)),b=codec.messages(Uint8Array.of(1,2,3));
+ const groups=codec.extract(`12:00 Alice: ${a[0]}\nother text\n12:01 Bob: ${b[0]}\n${a[0]}\n${a[1]}`);
+ assert.equal(groups.length,2);assert.equal(groups[0].indices.size,2);assert.equal(groups[0].lines.length,3);
+ assert.equal(codec.extract(a[0]+'A').length,0);
+ assert.equal(codec.extract('no images').length,0);
+ assert.throws(()=>codec.extract('a'.repeat(1300001)),/lungo/);
+}

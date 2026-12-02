@@ -13,6 +13,21 @@ function parse(line){
  if(!m)throw Error('Parte non valida: incolla una parte MI1 per riga, senza nome del mittente o orario.');
  const index=+m[2],total=+m[3];if(!index||index>total||total>9999||(index<total&&m[4].length!==93))throw Error('Numerazione o lunghezza della parte non valida.');return {id:m[1].toLowerCase(),index,total,data:m[4]};
 }
+function announcement(id,total){return `MeshImage ${id}: ti invio un'immagine in ${total} parti. Apri MeshImage e collega il companion, oppure incolla la chat.`;}
+function extract(text){
+ if(text.length>1300000)throw Error('Testo troppo lungo. Incolla una porzione della chat.');
+ const groups=new Map();
+ // Keep complete tokens only: never accept a truncated prefix of an oversized payload.
+ const normalized=text.replace(/\\([_-])/g,'$1');
+ const tokens=normalized.match(/\bMI1:[a-f0-9]{8}:\d{4}:\d{4}:[A-Za-z0-9_-]+/gi)||[];
+ for(const token of tokens){
+  let part;try{part=parse(token);}catch{continue;}
+  const key=`${part.id}:${part.total}`;
+  if(!groups.has(key))groups.set(key,{id:part.id,total:part.total,lines:[],indices:new Set()});
+  const group=groups.get(key);group.lines.push(token);group.indices.add(part.index);
+ }
+ return Array.from(groups.values());
+}
 function assemble(parts){const data=parts.join('');if(data.length%4===1)throw Error('Testo danneggiato.');const raw=atob(data.replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from(raw,c=>c.charCodeAt(0));}
 // Contrast stretch (2nd–98th percentile) and serpentine Floyd–Steinberg dithering.
 function monochrome(rgba,w,h){
@@ -28,5 +43,5 @@ function monochrome(rgba,w,h){
  add(x+dir,y,7);add(x-dir,y+1,3);add(x,y+1,5);add(x+dir,y+1,1);
  }}return out;
 }
-const api={monochrome,crc,pack,unpack,messages,parse,assemble};root.MeshCodec=api;if(typeof module!=='undefined')module.exports=api;
+const api={monochrome,crc,pack,unpack,messages,parse,announcement,extract,assemble};root.MeshCodec=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

@@ -123,6 +123,7 @@ class MeshCoreBLE {
   }finally{signal?.removeEventListener('abort',abort);if(this.direct===tracker)this.direct=null;}
  }
  validatePart(text){
+  if(/^MeshImage [a-f0-9]{8}: ti invio un'immagine in [1-9]\d{0,3} parti\. Apri MeshImage e collega il companion, oppure incolla la chat\.$/.test(text)&&text.length<=150)return;
   if(!/^MI1:[a-f0-9]{8}:\d{4}:\d{4}:[A-Za-z0-9_-]+$/.test(text)||text.length>116)throw Error('Parte MI1 non valida.');
  }
  async drain(){

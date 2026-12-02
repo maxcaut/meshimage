@@ -3,6 +3,7 @@
  const radio=new MeshCoreBLE();
  let connecting=false,sending=false,stop=false,poll=null,sendAbort=null;
  let receiveQueue=Promise.resolve(),receiveSource=null;
+ const inbox=new Map();
  const supported=()=>window.isSecureContext&&!!navigator.bluetooth;
  let lastSupport=null;
  const directMode=()=>$('bleMode').value==='direct';
@@ -31,6 +32,7 @@
   $('bleRetries').disabled=sending;
   $('bleSend').disabled=!radio.ready||sending||!(direct?$('bleContact').value:$('bleChannel').value)||$('outputBox').hidden;
   $('bleStop').disabled=!sending;
+  $('bleRecover').disabled=!radio.ready||sending;
  }
  function disconnected(){
   clearInterval(poll);stop=true;
@@ -40,7 +42,7 @@
  radio.onprogress=text=>status('bleStatus',text);
  function drain(){radio.drain().catch(e=>status('bleStatus',e.message,true));}
  radio.onnotice=drain;
- radio.onmessage=message=>{
+ function processMessage(message){
   const direct=message.type==='direct';
   if(direct!==directMode())return;
   let part,origin;
@@ -63,13 +65,34 @@
    }
    await receiveParts(part);if(session)receiveSource=origin;
   }).catch(e=>status('bleStatus',e.message,true));
+ }
+ radio.onmessage=message=>{
+  if(!message.text.includes('MI1:'))return;
+  const identity=JSON.stringify([message.type,message.channel,message.sender,message.text]);
+  if(!inbox.has(identity)){
+   if(inbox.size>=4096){status('bleRecoveryStatus','Archivio della sessione pieno: recupera le parti o incolla la chat.',true);return;}
+   inbox.set(identity,message);
+  }
+  processMessage(message);
  };
+ async function recover(){
+  if(!radio.ready||sending)return;
+  status('bleRecoveryStatus','Lettura della coda del companion…');
+  try{
+   await radio.drain();
+   for(const message of inbox.values())processMessage(message);
+   await receiveQueue;
+   status('bleRecoveryStatus',`Recupero terminato: ${inbox.size} messaggi MI1 conservati in questa sessione. Le parti della destinazione scelta sono state elaborate. I messaggi già prelevati da un’altra app vanno incollati dalla chat.`);
+  }catch(e){status('bleRecoveryStatus',e.message,true);}
+ }
+ $('bleRecover').onclick=recover;
  function addOption(select,value,label,disabled=false){
   const o=document.createElement('option');o.value=value;o.textContent=label;o.disabled=disabled;select.append(o);
  }
  $('bleConnect').onclick=async()=>{
   connecting=true;refresh();status('bleStatus','Seleziona il companion e attendi la lettura di canali e contatti…');
   try{
+   inbox.clear();
    const channels=await radio.connect();
    $('bleChannel').replaceChildren();$('bleContact').replaceChildren();
    for(const c of channels)addOption($('bleChannel'),String(c.index),`${c.index} · ${c.name}`);
@@ -87,8 +110,8 @@
   finally{connecting=false;refresh();}
  };
  $('bleDisconnect').onclick=()=>radio.close();
- $('bleChannel').onchange=refresh;
- $('bleContact').onchange=refresh;
+ $('bleChannel').onchange=()=>{refresh();for(const m of inbox.values())processMessage(m);};
+ $('bleContact').onchange=()=>{refresh();for(const m of inbox.values())processMessage(m);};
  $('bleMode').onchange=()=>{
   refresh();sendProgress(directMode()?'Ogni parte attende la conferma del companion destinatario.':'La conferma della radio non garantisce la consegna al destinatario.');
  };
@@ -114,6 +137,11 @@
   updateSendCount(0,parts.length,unit);sendProgress('Preparazione della prima parte…');
   $('sendDialog').showModal();
   try{
+   const first=MeshCodec.parse(parts[0]),notice=MeshCodec.announcement(first.id,first.total);
+   sendProgress('Invio avviso leggibile nella chat…');
+   if(direct)await radio.sendDirect(key,notice,{signal:sendAbort.signal});
+   else await radio.send(channel,notice);
+   await pause(interval);
    for(const part of parts){
     if(stop)break;
     if(direct){
