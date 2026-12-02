@@ -6,6 +6,18 @@
  const supported=()=>window.isSecureContext&&!!navigator.bluetooth;
  let lastSupport=null;
  const directMode=()=>$('bleMode').value==='direct';
+ function sendProgress(text,error=false){
+  status('bleProgress',text,error);
+  status('sendDialogStatus',text,error);
+ }
+ function updateSendCount(completed,total,unit){
+  $('sendDialogBar').max=total;$('sendDialogBar').value=completed;
+  $('sendDialogBar').textContent=`${Math.round(completed/total*100)}%`;
+  $('sendDialogCount').textContent=`${completed}/${total} parti ${unit}`;
+ }
+ $('sendDialogStop').onclick=()=>$('bleStop').onclick();
+ $('sendDialogClose').onclick=()=>$('sendDialog').close();
+ $('sendDialog').addEventListener('cancel',event=>{if(sending)event.preventDefault();});
  function refresh(){
   const direct=directMode();
   $('bleConnect').disabled=!supported()||connecting||radio.ready;
@@ -78,11 +90,11 @@
  $('bleChannel').onchange=refresh;
  $('bleContact').onchange=refresh;
  $('bleMode').onchange=()=>{
-  refresh();status('bleProgress',directMode()?'Ogni parte attende la conferma del companion destinatario.':'La conferma della radio non garantisce la consegna al destinatario.');
+  refresh();sendProgress(directMode()?'Ogni parte attende la conferma del companion destinatario.':'La conferma della radio non garantisce la consegna al destinatario.');
  };
  $('bleStop').onclick=()=>{
-  stop=true;sendAbort?.abort();
-  status('bleProgress','Arresto richiesto: una parte già affidata alla radio può essere ancora trasmessa.');
+  stop=true;sendAbort?.abort();$('sendDialogStop').disabled=true;
+  sendProgress('Arresto richiesto: una parte già affidata alla radio può essere ancora trasmessa.');
  };
  async function pause(interval){
   const until=Date.now()+interval;
@@ -94,9 +106,13 @@
   if(!(direct?key:$('bleChannel').value))return;
   const parts=$('allOutput').value.trim().split('\n');
   const interval=Number($('bleInterval').value),retries=Number($('bleRetries').value);
-  try{parts.forEach(MeshCodec.parse);}catch(e){status('bleProgress',e.message,true);return;}
+  try{parts.forEach(MeshCodec.parse);}catch(e){sendProgress(e.message,true);return;}
   sending=true;stop=false;sendAbort=new AbortController();refresh();let completed=0;
   const unit=direct?'confermate dal companion destinatario':'accettate dalla radio';
+  $('sendDialogTitle').textContent='Invio in corso';
+  $('sendDialogWarning').hidden=false;$('sendDialogStop').hidden=false;$('sendDialogStop').disabled=false;$('sendDialogClose').hidden=true;
+  updateSendCount(0,parts.length,unit);sendProgress('Preparazione della prima parte…');
+  $('sendDialog').showModal();
   try{
    for(const part of parts){
     if(stop)break;
@@ -105,25 +121,32 @@
      const timestamp=Math.floor(Date.now()/1000);
      for(let attempt=0;attempt<=retries;attempt++){
       if(stop)break;
-      status('bleProgress',`Parte ${completed+1}/${parts.length} · tentativo ${attempt+1}/${retries+1}: attendo conferma del destinatario…`);
+      sendProgress(`Parte ${completed+1}/${parts.length} · tentativo ${attempt+1}/${retries+1}: attendo conferma del destinatario…`);
       try{await radio.sendDirect(key,part,{attempt,timestamp,signal:sendAbort.signal});break;}
       catch(e){
        if(e.code!=='ACK_TIMEOUT'||attempt===retries||stop)throw e;
-       status('bleProgress',`Conferma mancante per la parte ${completed+1}. Attendo prima del reinvio…`);
+       sendProgress(`Conferma mancante per la parte ${completed+1}. Attendo prima del reinvio…`);
        await pause(interval);
       }
      }
      if(stop)break;
-    }else await radio.send(channel,part);
-    completed++;
-    status('bleProgress',`${completed}/${parts.length} parti ${unit}.`);
+    }else{
+     sendProgress(`Invio parte ${completed+1}/${parts.length} alla radio…`);
+     await radio.send(channel,part);
+    }
+    completed++;updateSendCount(completed,parts.length,unit);
+    sendProgress(`${completed}/${parts.length} parti ${unit}.`);
     if(completed<parts.length)await pause(interval);
    }
-   status('bleProgress',`${stop?'Invio fermato':'Invio completato'}: ${completed}/${parts.length} parti ${unit}. ${stop?'Un nuovo invio riparte dalla prima parte; i duplicati sono ignorati dal destinatario.':'Controlla in MeshImage sul destinatario che l’immagine sia completa.'}`);
+   sendProgress(`${stop?'Invio fermato':'Invio completato'}: ${completed}/${parts.length} parti ${unit}. ${stop?'Un nuovo invio riparte dalla prima parte; i duplicati sono ignorati dal destinatario.':'Controlla in MeshImage sul destinatario che l’immagine sia completa.'}`);
   }catch(e){
    const text=stop||e.name==='AbortError'?'Invio fermato. Una parte già inviata può ancora arrivare.':`${e.message} Invio interrotto.`;
-   status('bleProgress',`${text} ${completed}/${parts.length} parti ${unit}. Un nuovo invio riparte dalla prima parte.`,!stop);
-  }finally{sending=false;sendAbort=null;refresh();}
+   sendProgress(`${text} ${completed}/${parts.length} parti ${unit}. Un nuovo invio riparte dalla prima parte.`,!stop);
+  }finally{
+   $('sendDialogTitle').textContent=completed===parts.length?'Invio completato':stop?'Invio fermato':'Invio interrotto';
+   $('sendDialogWarning').hidden=true;$('sendDialogStop').hidden=true;$('sendDialogClose').hidden=false;
+   sending=false;sendAbort=null;refresh();$('sendDialogClose').focus();
+  }
  };
  const reset=$('reset').onclick;
  $('reset').onclick=()=>{receiveQueue=receiveQueue.then(()=>{reset();receiveSource=null;});};
@@ -139,7 +162,7 @@
  window.addEventListener('pageshow',recheckSupport);
  document.addEventListener('visibilitychange',()=>{
   if(!document.hidden)recheckSupport();
-  else if(sending)status('bleProgress','Pagina in background: il trasferimento può essere sospeso. Torna qui per controllare lo stato.');
+  else if(sending)sendProgress('Pagina in background: il trasferimento può essere sospeso. Torna qui per controllare lo stato.');
  });
  recheckSupport();
 })();

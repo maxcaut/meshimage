@@ -4,8 +4,8 @@ const MeshCodec=require('./codec.js');
 const ALICE='010203040506'+'11'.repeat(26),BOB='102030405060'+'22'.repeat(26);
 const tick=()=>new Promise(setImmediate);
 async function scenario(supported){
- const ids=['bleConnect','bleDisconnect','bleMode','bleChannelGroup','bleContactGroup','bleChannel','bleContact','bleInterval','bleRetries','bleStatus','bleSend','bleStop','bleProgress','reset','outputBox','allOutput'];
- const els=Object.fromEntries(ids.map(id=>[id,{disabled:false,hidden:false,value:'',textContent:'',classList:{toggle(){}},replaceChildren(){this.value='';},append(o){if(!this.value)this.value=o.value;}}]));
+ const ids=['bleConnect','bleDisconnect','bleMode','bleChannelGroup','bleContactGroup','bleChannel','bleContact','bleInterval','bleRetries','bleStatus','bleSend','bleStop','bleProgress','reset','outputBox','allOutput','sendDialog','sendDialogTitle','sendDialogWarning','sendDialogCount','sendDialogBar','sendDialogStatus','sendDialogStop','sendDialogClose'];
+ const els=Object.fromEntries(ids.map(id=>[id,{disabled:false,hidden:false,value:'',textContent:'',classList:{toggle(){}},addEventListener(type,fn){this[type]=fn;},showModal(){this.open=true;},close(){this.open=false;},focus(){},replaceChildren(){this.value='';},append(o){if(!this.value)this.value=o.value;}}]));
  els.bleInterval.value='0';els.bleRetries.value='1';els.bleMode.value='channel';els.reset.onclick=()=>{context.session=null;};
  const windowEvents=new Map(),documentEvents=new Map();
  const received=[],sent=[],direct=[];let radio,directImpl=async()=>{};
@@ -30,7 +30,7 @@ async function scenario(supported){
  }
  await els.bleConnect.onclick();assert.equal(els.bleSend.disabled,false);assert.equal(els.bleChannel.value,'1');
  const part=MeshCodec.messages(Uint8Array.of(1,1,1,1,0))[0];els.allOutput.value=part;
- await els.bleSend.onclick();assert.equal(sent[0].channel,1);assert.equal(sent[0].text,part);assert.match(els.bleProgress.textContent,/completato/);
+ await els.bleSend.onclick();assert.equal(sent[0].channel,1);assert.equal(sent[0].text,part);assert.match(els.bleProgress.textContent,/completato/);assert.equal(els.sendDialog.open,true);assert.equal(els.sendDialogBar.value,1);assert.equal(els.sendDialogTitle.textContent,'Invio completato');assert.equal(els.sendDialogClose.hidden,false);els.sendDialogClose.onclick();assert.equal(els.sendDialog.open,false);
  radio.onmessage({channel:0,text:`Alice: ${part}`});radio.onmessage({channel:1,text:`Alice: ${part}`});
  await tick();assert.deepEqual(received,[part]);
  radio.onmessage({channel:1,text:`Bob: ${part}`});await tick();assert.equal(received.length,1);
@@ -50,7 +50,7 @@ async function scenario(supported){
  await els.bleSend.onclick();assert.equal(direct.length,2,'stop at failed part after bounded attempts');assert.equal(direct[0].text,direct[1].text);assert.match(els.bleProgress.textContent,/Invio interrotto/);
  direct.length=0;directImpl=async()=>{throw Error('Radio error');};await els.bleSend.onclick();assert.equal(direct.length,1,'never retry command errors');
  direct.length=0;directImpl=async(key,text,{signal})=>new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(Object.assign(Error('Stopped'),{name:'AbortError'})),{once:true}));
- const sending=els.bleSend.onclick();await tick();assert.equal(els.bleMode.disabled,true);assert.equal(els.bleContact.disabled,true);els.bleStop.onclick();await sending;assert.equal(direct.length,1);assert.match(els.bleProgress.textContent,/Invio fermato/);assert.equal(els.bleMode.disabled,false);
+ const sending=els.bleSend.onclick();await tick();assert.equal(els.bleMode.disabled,true);assert.equal(els.bleContact.disabled,true);assert.equal(els.sendDialog.open,true);assert.equal(els.sendDialogWarning.hidden,false);assert.equal(els.sendDialogBar.value,0);let prevented=false;els.sendDialog.cancel({preventDefault(){prevented=true;}});assert.equal(prevented,true);els.sendDialogStop.onclick();await sending;assert.equal(els.sendDialogTitle.textContent,'Invio fermato');assert.equal(els.sendDialogClose.hidden,false);assert.equal(direct.length,1);assert.match(els.bleProgress.textContent,/Invio fermato/);assert.equal(els.bleMode.disabled,false);
  els.bleDisconnect.onclick();assert.equal(els.bleSend.disabled,true);
  // Missing GATT services are diagnostic failures, not cancellation of the device picker.
  radio.connect=async()=>{radio.onprogress('Ricerca servizio MeshCore · tentativo 1/3…');throw Object.assign(Error('Connessione non completata: ricerca servizio MeshCore.'),{name:'NotFoundError',stage:'ricerca servizio MeshCore'});};
